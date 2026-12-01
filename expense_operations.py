@@ -2,21 +2,21 @@
 from database import get_connection
 
 
-# 1. CREATE - Add a new expense
-def add_expense(amount, category, description, expense_date):
+# 1. CREATE - Add expense for a specific user
+def add_expense(amount, category, description, expense_date, user_id):
 
     connection = get_connection()
 
     try:
         query = """
-        INSERT INTO expenses
-        (amount, category, description, expense_date)
-        VALUES (?, ?, ?, ?)
+            INSERT INTO expenses
+            (amount, category, description, expense_date, user_id)
+            VALUES (?, ?, ?, ?, ?)
         """
 
         connection.execute(
             query,
-            (amount, category, description, expense_date)
+            (amount, category, description, expense_date, user_id)
         )
 
         connection.commit()
@@ -26,92 +26,105 @@ def add_expense(amount, category, description, expense_date):
         connection.close()
 
 
-# 2. READ - Get all expenses
-def get_all_expenses():
+# 2. READ - Get expenses belonging to one user
+def get_all_expenses(user_id):
 
     connection = get_connection()
 
     try:
-        query = "SELECT * FROM expenses ORDER BY id DESC"
+        query = """
+            SELECT *
+            FROM expenses
+            WHERE user_id = ?
+            ORDER BY id DESC
+        """
 
-        expenses = connection.execute(query).fetchall()
-
-        return expenses
+        return connection.execute(query, (user_id,)).fetchall()
 
     finally:
         connection.close()
 
 
-# 3. READ - Get one expense using ID
-def get_expense_by_id(expense_id):
+# 3. READ - Get one expense belonging to one user
+def get_expense_by_id(expense_id, user_id):
 
     connection = get_connection()
 
     try:
-        query = "SELECT * FROM expenses WHERE id = ?"
+        query = """
+            SELECT *
+            FROM expenses
+            WHERE id = ? AND user_id = ?
+        """
 
-        expense = connection.execute(
-            query, (expense_id,)
+        return connection.execute(
+            query, (expense_id, user_id)
         ).fetchone()
 
-        return expense
-
     finally:
         connection.close()
 
 
-# 4. UPDATE - Edit an existing expense
+# 4. UPDATE - Update only the owner's expense
 def update_expense(
-    expense_id, amount, category, description, expense_date
+    expense_id, user_id, amount, category, description, expense_date
 ):
 
     connection = get_connection()
 
     try:
         query = """
-        UPDATE expenses
-        SET amount = ?,
-            category = ?,
-            description = ?,
-            expense_date = ?
-        WHERE id = ?
+            UPDATE expenses
+            SET amount = ?,
+                category = ?,
+                description = ?,
+                expense_date = ?
+            WHERE id = ? AND user_id = ?
         """
 
         cursor = connection.execute(
             query,
-            (amount, category, description, expense_date, expense_id)
+            (
+                amount,
+                category,
+                description,
+                expense_date,
+                expense_id,
+                user_id
+            )
         )
 
         connection.commit()
-
         return cursor.rowcount > 0
 
     finally:
         connection.close()
 
 
-# 5. DELETE - Remove an expense
-from database import get_connection
+# 5. DELETE - Delete only the owner's expense
+def delete_expense(expense_id, user_id):
 
-def delete_expense(expense_id):
-    conn = get_connection()
+    connection = get_connection()
 
-    cursor = conn.execute(
+    try:
+        query = """
+            DELETE FROM expenses
+            WHERE id = ? AND user_id = ?
         """
-        DELETE FROM expenses
-        WHERE id = ?
-        """,
-        (expense_id,)
-    )
 
-    conn.commit()
-    conn.close()
+        cursor = connection.execute(
+            query, (expense_id, user_id)
+        )
 
-    return cursor.rowcount > 0
+        connection.commit()
+        return cursor.rowcount > 0
 
-# 6. MONTHLY EXPENSE REPORT
+    finally:
+        connection.close()
 
-def get_monthly_expense_report():
+
+# 6. MONTHLY EXPENSE REPORT - Specific user
+def get_monthly_expense_report(user_id):
 
     connection = get_connection()
 
@@ -122,19 +135,21 @@ def get_monthly_expense_report():
                 COUNT(*) AS total_transactions,
                 SUM(amount) AS total_spending
             FROM expenses
+            WHERE user_id = ?
             GROUP BY strftime('%Y-%m', expense_date)
             ORDER BY month DESC
         """
 
-        return connection.execute(query).fetchall()
+        return connection.execute(
+            query, (user_id,)
+        ).fetchall()
 
     finally:
         connection.close()
 
 
-# 7. CATEGORY-WISE EXPENSE REPORT
-
-def get_category_expense_report():
+# 7. CATEGORY-WISE REPORT - Specific user
+def get_category_expense_report(user_id):
 
     connection = get_connection()
 
@@ -145,11 +160,14 @@ def get_category_expense_report():
                 COUNT(*) AS total_transactions,
                 SUM(amount) AS total_spending
             FROM expenses
+            WHERE user_id = ?
             GROUP BY category
             ORDER BY total_spending DESC
         """
 
-        return connection.execute(query).fetchall()
+        return connection.execute(
+            query, (user_id,)
+        ).fetchall()
 
     finally:
         connection.close()

@@ -1,7 +1,27 @@
 import csv
 import io
-from flask import make_response
-from flask import Flask, render_template, request, redirect, url_for, flash
+import os
+import re
+import math
+from datetime import datetime
+from functools import wraps
+
+from flask import (
+    Flask,
+    render_template,
+    request,
+    redirect,
+    url_for,
+    flash,
+    session,
+    make_response
+)
+
+from werkzeug.security import (
+    generate_password_hash,
+    check_password_hash
+)
+
 from expense_operations import (
     add_expense as create_expense,
     get_all_expenses,
@@ -11,14 +31,50 @@ from expense_operations import (
     get_monthly_expense_report,
     get_category_expense_report
 )
-from datetime import datetime
-import math
+
+from database import get_connection
+
+
+# =====================================
+# 1. FLASK APPLICATION CONFIGURATION
+# =====================================
 
 app = Flask(__name__)
-app.secret_key = "daily-expense-tracker-dev-key"
+
+secret_key = os.environ.get("SECRET_KEY")
+
+if not secret_key:
+    raise RuntimeError(
+        "SECRET_KEY environment variable is missing. "
+        "Set SECRET_KEY before starting the application."
+    )
+
+app.secret_key = secret_key
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=(
+        os.environ.get("COOKIE_SECURE", "false").lower() == "true"
+    )
+)
 
 
-# Allowed expense categories
+# Prevent private pages from being served from browser cache.
+@app.after_request
+def prevent_page_caching(response):
+    response.headers["Cache-Control"] = (
+        "no-store, no-cache, must-revalidate, private"
+    )
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
+# =====================================
+# 2. APPLICATION CONSTANTS
+# =====================================
+
 ALLOWED_CATEGORIES = {
     "Food",
     "Travel",
@@ -29,22 +85,187 @@ ALLOWED_CATEGORIES = {
 }
 
 
-# ==============================
-# 1. HOME / VIEW EXPENSES
-# ==============================
+# =====================================
+# 3. LOGIN REQUIRED DECORATOR
+# =====================================
 
+def login_required(function):
+
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+
+        if "user_id" not in session:
+            flash("Please login to access your account.", "error")
+            return redirect(url_for("login"))
+
+        return function(*args, **kwargs)
+
+    return wrapper
+
+
+
+# =====================================
+# 4. REGISTRATION
+# =====================================
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+
+    if "user_id" in session:
+        return redirect(url_for("home"))
+
+    if request.method == "POST":
+
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if not name or len(name) > 100:
+            flash("Please enter a valid full name.", "error")
+            return redirect(url_for("register"))
+
+        if (
+            not email
+            or len(email) > 254
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        ):
+            flash("Please enter a valid email address.", "error")
+            return redirect(url_for("register"))
+
+        if len(password) < 8:
+            flash("Password must contain at least 8 characters.", "error")
+            return redirect(url_for("register"))
+
+        if password != confirm_password:
+            flash("Passwords do not match.", "error")
+            return redirect(url_for("register"))
+
+        password_hash = generate_password_hash(password)
+
+        connection = get_connection()
+
+        try:
+            connection.execute(
+                """
+                INSERT INTO users (username, email, password_hash)
+                VALUES (?, ?, ?)
+                """,
+                (name, email, password_hash)
+            )
+
+            connection.commit()
+
+            flash("Registration successful! Please login.", "success")
+            return redirect(url_for("login"))
+            
+
+        except Exception as error:
+
+            if "UNIQUE constraint failed" in str(error):
+                flash("An account with this email already exists.", "error")
+            else:
+                app.logger.exception("Registration failed")
+                flash("Unable to register. Please try again.", "error")
+
+            return redirect(url_for("register"))
+
+        finally:
+            connection.close()
+
+    return render_template("register.html")
+
+
+# =====================================
+# 5. LOGIN
+# =====================================
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+
+    if "user_id" in session:
+        return redirect(url_for("home"))
+
+    if request.method == "POST":
+
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        if not email or not password:
+            flash("Please enter your email and password.", "error")
+            return redirect(url_for("login"))
+
+        connection = get_connection()
+
+        try:
+            user = connection.execute(
+                """
+                SELECT id, username, email, password_hash
+                FROM users
+                WHERE email = ?
+                """,
+                (email,)
+            ).fetchone()
+
+        finally:
+            connection.close()
+
+        if user and check_password_hash(
+            user["password_hash"], password
+        ):
+
+            session.clear()
+
+            session["user_id"] = user["id"]
+            session["user_name"] = user["username"]
+
+            flash(
+                f"Welcome back, {user['username']}!",
+                "success"
+            )
+
+            return redirect(url_for("home"))
+
+        flash("Invalid email address or password.", "error")
+        return redirect(url_for("login"))
+
+    return render_template("login.html")
+
+
+# =====================================
+# 6. LOGOUT
+# =====================================
+
+@app.route("/logout", methods=["POST"])
+@login_required
+def logout():
+
+    session.clear()
+
+    flash("You have been logged out successfully.", "success")
+
+    return redirect(url_for("login"))
+
+# =====================================
+# 7. HOME / DASHBOARD
+# =====================================
 
 @app.route("/")
+@login_required
 def home():
 
-    expenses = get_all_expenses()
+    user_id = session["user_id"]
 
-    # 1. Total expenses
+    # Get only the logged-in user's expenses.
+    expenses = get_all_expenses(user_id)
+
+    # Calculate total expenses.
     total_expenses = sum(
-        float(expense["amount"]) for expense in expenses
+        float(expense["amount"])
+        for expense in expenses
     )
 
-    # 2. Current month's expenses
+    # Calculate current month expenses.
     current_month = datetime.now().strftime("%Y-%m")
 
     monthly_expenses = [
@@ -53,13 +274,14 @@ def home():
     ]
 
     this_month_expenses = sum(
-        float(expense["amount"]) for expense in monthly_expenses
+        float(expense["amount"])
+        for expense in monthly_expenses
     )
 
-    # 3. Total transactions
+    # Calculate total transactions.
     total_transactions = len(expenses)
 
-    # 4. Category-wise spending
+    # Calculate category-wise expenses.
     category_totals = {}
 
     for expense in expenses:
@@ -70,7 +292,7 @@ def home():
             category_totals.get(category, 0) + amount
         )
 
-    # 5. Highest spending category
+    # Find highest spending category.
     if category_totals:
         top_category = max(
             category_totals,
@@ -87,13 +309,12 @@ def home():
         total_transactions=total_transactions,
         top_category=top_category
     )
-
-
-# ==============================
-# 2. ADD EXPENSE
-# ==============================
+# =====================================
+# 8. ADD EXPENSE
+# =====================================
 
 @app.route("/add-expense", methods=["GET", "POST"])
+@login_required
 def add_expense():
 
     if request.method == "POST":
@@ -103,16 +324,17 @@ def add_expense():
         category = request.form.get("category", "").strip()
         expense_date = request.form.get("date", "").strip()
 
-        # Validate title
         if not title:
             flash("Expense title cannot be empty.", "error")
             return redirect(url_for("add_expense"))
 
         if len(title) > 100:
-            flash("Expense title cannot exceed 100 characters.", "error")
+            flash(
+                "Expense title cannot exceed 100 characters.",
+                "error"
+            )
             return redirect(url_for("add_expense"))
 
-        # Validate amount
         try:
             amount = float(amount_text)
 
@@ -126,12 +348,13 @@ def add_expense():
             )
             return redirect(url_for("add_expense"))
 
-        # Validate category
         if category not in ALLOWED_CATEGORIES:
-            flash("Please select a valid expense category.", "error")
+            flash(
+                "Please select a valid expense category.",
+                "error"
+            )
             return redirect(url_for("add_expense"))
 
-        # Validate date
         try:
             datetime.strptime(expense_date, "%Y-%m-%d")
 
@@ -139,13 +362,13 @@ def add_expense():
             flash("Please enter a valid expense date.", "error")
             return redirect(url_for("add_expense"))
 
-        # Save to SQLite
         try:
             create_expense(
                 amount,
                 category,
                 title,
-                expense_date
+                expense_date,
+                session["user_id"]
             )
 
             flash("Expense added successfully!", "success")
@@ -162,15 +385,20 @@ def add_expense():
     return render_template("add_expense.html")
 
 
-# ==============================
-# 3. EDIT / UPDATE EXPENSE
-# ==============================
+# =====================================
+# 9. EDIT / UPDATE EXPENSE
+# =====================================
 
-@app.route("/edit-expense/<int:expense_id>", methods=["GET", "POST"])
+@app.route(
+    "/edit-expense/<int:expense_id>",
+    methods=["GET", "POST"]
+)
+@login_required
 def edit_expense(expense_id):
 
-    # Get existing expense
-    expense = get_expense_by_id(expense_id)
+    user_id = session["user_id"]
+
+    expense = get_expense_by_id(expense_id, user_id)
 
     if expense is None:
         flash("Expense not found.", "error")
@@ -183,15 +411,16 @@ def edit_expense(expense_id):
         category = request.form.get("category", "").strip()
         expense_date = request.form.get("date", "").strip()
 
-        # Validate title
         if not title or len(title) > 100:
-            flash("Please enter a valid expense title.", "error")
+            flash(
+                "Please enter a valid expense title.",
+                "error"
+            )
             return redirect(url_for(
                 "edit_expense",
                 expense_id=expense_id
             ))
 
-        # Validate amount
         try:
             amount = float(amount_text)
 
@@ -208,7 +437,6 @@ def edit_expense(expense_id):
                 expense_id=expense_id
             ))
 
-        # Validate category
         if category not in ALLOWED_CATEGORIES:
             flash("Please select a valid category.", "error")
             return redirect(url_for(
@@ -216,7 +444,6 @@ def edit_expense(expense_id):
                 expense_id=expense_id
             ))
 
-        # Validate date
         try:
             datetime.strptime(expense_date, "%Y-%m-%d")
 
@@ -227,10 +454,10 @@ def edit_expense(expense_id):
                 expense_id=expense_id
             ))
 
-        # Update SQLite record
         try:
             updated = update_expense(
                 expense_id,
+                user_id,
                 amount,
                 category,
                 title,
@@ -238,7 +465,10 @@ def edit_expense(expense_id):
             )
 
             if updated:
-                flash("Expense updated successfully!", "success")
+                flash(
+                    "Expense updated successfully!",
+                    "success"
+                )
             else:
                 flash("No expense was updated.", "error")
 
@@ -247,6 +477,7 @@ def edit_expense(expense_id):
         except Exception:
             app.logger.exception("Failed to update expense")
             flash("Unable to update expense.", "error")
+
             return redirect(url_for(
                 "edit_expense",
                 expense_id=expense_id
@@ -257,15 +488,20 @@ def edit_expense(expense_id):
         expense=expense
     )
 
-# ==============================
-# 4. DELETE EXPENSE
-# ==============================
+
+# =====================================
+# 10. DELETE EXPENSE
+# =====================================
 
 @app.route("/delete-expense/<int:expense_id>", methods=["POST"])
+@login_required
 def delete_expense(expense_id):
 
     try:
-        deleted = remove_expense(expense_id)
+        deleted = remove_expense(
+            expense_id,
+            session["user_id"]
+        )
 
         if deleted:
             flash("Expense deleted successfully!", "success")
@@ -279,16 +515,19 @@ def delete_expense(expense_id):
     return redirect(url_for("home"))
 
 
-# ==============================
-# 5. MONTHLY EXPENSE REPORTS
-# ==============================
-
+# =====================================
+# 11. MONTHLY EXPENSE REPORTS
+# =====================================
 
 @app.route("/reports")
+@login_required
 def reports():
 
-    monthly_reports = get_monthly_expense_report()
-    category_reports = get_category_expense_report()
+    user_id = session["user_id"]
+
+    monthly_reports = get_monthly_expense_report(user_id)
+
+    category_reports = get_category_expense_report(user_id)
 
     total_expenses = sum(
         float(row["total_spending"])
@@ -303,7 +542,6 @@ def reports():
         if monthly_reports else None
     )
 
-    # Prepare monthly chart data
     month_labels = [
         row["month"] for row in monthly_reports
     ]
@@ -313,7 +551,6 @@ def reports():
         for row in monthly_reports
     ]
 
-    # Prepare category chart data
     category_labels = [
         row["category"] for row in category_reports
     ]
@@ -336,47 +573,20 @@ def reports():
     )
 
 
-    monthly_reports = get_monthly_expense_report()
-
-    category_reports = get_category_expense_report()
-
-    total_expenses = sum(
-        float(row["total_spending"])
-        for row in monthly_reports
-    )
-
-    highest_month = (
-        max(
-            monthly_reports,
-            key=lambda row: float(row["total_spending"])
-        )
-        if monthly_reports else None
-    )
-
-    return render_template(
-        "reports.html",
-        monthly_reports=monthly_reports,
-        category_reports=category_reports,
-        total_expenses=total_expenses,
-        highest_month=highest_month
-    )
-
-# ==============================
-# 5. EXPORT EXPENSES TO CSV
-# ==============================
+# =====================================
+# 12. EXPORT EXPENSES TO CSV
+# =====================================
 
 @app.route("/export-expenses")
+@login_required
 def export_expenses():
 
     try:
-        # Fetch all expense records
-        expenses = get_all_expenses()
+        expenses = get_all_expenses(session["user_id"])
 
-        # Create CSV in memory
         output = io.StringIO()
         writer = csv.writer(output)
 
-        # CSV column headings
         writer.writerow([
             "Expense ID",
             "Title",
@@ -385,7 +595,6 @@ def export_expenses():
             "Expense Date"
         ])
 
-        # Write expense records
         for expense in expenses:
             writer.writerow([
                 expense["id"],
@@ -395,12 +604,12 @@ def export_expenses():
                 expense["expense_date"]
             ])
 
-        # Prepare downloadable response
         response = make_response(output.getvalue())
 
         response.headers["Content-Disposition"] = (
             "attachment; filename=expenses.csv"
         )
+
         response.headers["Content-Type"] = (
             "text/csv; charset=utf-8"
         )
@@ -409,13 +618,21 @@ def export_expenses():
 
     except Exception:
         app.logger.exception("Failed to export expenses")
-        flash("Unable to export expenses. Please try again.", "error")
+        flash(
+            "Unable to export expenses. Please try again.",
+            "error"
+        )
         return redirect(url_for("home"))
 
 
-# ==============================
-# RUN APPLICATION
-# ==============================
+# =====================================
+# 13. RUN APPLICATION
+# =====================================
+
 
 if __name__ == "__main__":
+    from database import init_db
+
+    init_db()
+
     app.run(debug=True)

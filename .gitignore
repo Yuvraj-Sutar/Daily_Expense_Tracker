@@ -1,5 +1,23 @@
-venv/
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment variables and secrets
 .env
+.env.*
+
+# SQLite databases
 *.db
+*.sqlite
+*.sqlite3
+
+# Local backup files
+*backup*
+
+# Instance and local data
+instance/
