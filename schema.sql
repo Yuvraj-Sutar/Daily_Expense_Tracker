@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     amount REAL NOT NULL,
     category TEXT NOT NULL,
     description TEXT,
+    place TEXT,
     expense_date DATE NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

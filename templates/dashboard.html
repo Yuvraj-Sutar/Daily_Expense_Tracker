@@ -107,6 +107,7 @@
                                 <tr>
                                     <th>Expense</th>
                                     <th>Category</th>
+                                    <th>Place</th>
                                     <th>Date</th>
                                     <th class="amount-heading">Amount</th>
                                     <th>Actions</th>
@@ -117,6 +118,7 @@
                                     <tr>
                                         <td class="expense-name">{{ expense["description"] or expense["category"] }}</td>
                                         <td><span class="dashboard-category">{{ expense["category"] }}</span></td>
+                                        <td class="dashboard-place">{{ expense["place"] or "-" }}</td>
                                         <td class="dashboard-date">{{ expense["expense_date"] }}</td>
                                         <td class="dashboard-amount">₹{{ "%.2f"|format(expense["amount"]) }}</td>
                                         <td>

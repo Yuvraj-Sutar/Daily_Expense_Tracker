@@ -320,6 +320,7 @@ def add_expense():
     if request.method == "POST":
 
         title = request.form.get("title", "").strip()
+        place = request.form.get("place", "").strip()
         amount_text = request.form.get("amount", "").strip()
         category = request.form.get("category", "").strip()
         expense_date = request.form.get("date", "").strip()
@@ -333,6 +334,10 @@ def add_expense():
                 "Expense title cannot exceed 100 characters.",
                 "error"
             )
+            return redirect(url_for("add_expense"))
+
+        if len(place) > 100:
+            flash("Place cannot exceed 100 characters.", "error")
             return redirect(url_for("add_expense"))
 
         try:
@@ -368,7 +373,8 @@ def add_expense():
                 category,
                 title,
                 expense_date,
-                session["user_id"]
+                session["user_id"],
+                place
             )
 
             flash("Expense added successfully!", "success")
@@ -407,6 +413,7 @@ def edit_expense(expense_id):
     if request.method == "POST":
 
         title = request.form.get("title", "").strip()
+        place = request.form.get("place", "").strip()
         amount_text = request.form.get("amount", "").strip()
         category = request.form.get("category", "").strip()
         expense_date = request.form.get("date", "").strip()
@@ -416,6 +423,13 @@ def edit_expense(expense_id):
                 "Please enter a valid expense title.",
                 "error"
             )
+            return redirect(url_for(
+                "edit_expense",
+                expense_id=expense_id
+            ))
+
+        if len(place) > 100:
+            flash("Place cannot exceed 100 characters.", "error")
             return redirect(url_for(
                 "edit_expense",
                 expense_id=expense_id
@@ -461,7 +475,8 @@ def edit_expense(expense_id):
                 amount,
                 category,
                 title,
-                expense_date
+                expense_date,
+                place
             )
 
             if updated:
@@ -543,7 +558,8 @@ def reports():
     )
 
     month_labels = [
-        row["month"] for row in monthly_reports
+        datetime.strptime(row["month"], "%Y-%m").strftime("%b %Y")
+        for row in monthly_reports
     ]
 
     monthly_totals = [
@@ -592,6 +608,7 @@ def export_expenses():
             "Title",
             "Amount",
             "Category",
+            "Place",
             "Expense Date"
         ])
 
@@ -601,6 +618,7 @@ def export_expenses():
                 expense["description"],
                 expense["amount"],
                 expense["category"],
+                expense["place"] or "",
                 expense["expense_date"]
             ])
 

@@ -3,20 +3,22 @@ from database import get_connection
 
 
 # 1. CREATE - Add expense for a specific user
-def add_expense(amount, category, description, expense_date, user_id):
+def add_expense(
+    amount, category, description, expense_date, user_id, place=""
+):
 
     connection = get_connection()
 
     try:
         query = """
             INSERT INTO expenses
-            (amount, category, description, expense_date, user_id)
-            VALUES (?, ?, ?, ?, ?)
+            (amount, category, description, place, expense_date, user_id)
+            VALUES (?, ?, ?, ?, ?, ?)
         """
 
         connection.execute(
             query,
-            (amount, category, description, expense_date, user_id)
+            (amount, category, description, place, expense_date, user_id)
         )
 
         connection.commit()
@@ -67,7 +69,13 @@ def get_expense_by_id(expense_id, user_id):
 
 # 4. UPDATE - Update only the owner's expense
 def update_expense(
-    expense_id, user_id, amount, category, description, expense_date
+    expense_id,
+    user_id,
+    amount,
+    category,
+    description,
+    expense_date,
+    place=""
 ):
 
     connection = get_connection()
@@ -78,6 +86,7 @@ def update_expense(
             SET amount = ?,
                 category = ?,
                 description = ?,
+                place = ?,
                 expense_date = ?
             WHERE id = ? AND user_id = ?
         """
@@ -88,6 +97,7 @@ def update_expense(
                 amount,
                 category,
                 description,
+                place,
                 expense_date,
                 expense_id,
                 user_id
@@ -137,7 +147,7 @@ def get_monthly_expense_report(user_id):
             FROM expenses
             WHERE user_id = ?
             GROUP BY strftime('%Y-%m', expense_date)
-            ORDER BY month DESC
+            ORDER BY month ASC
         """
 
         return connection.execute(

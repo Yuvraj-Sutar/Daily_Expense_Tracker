@@ -64,6 +64,12 @@ def init_db():
                 ADD COLUMN user_id INTEGER REFERENCES users(id)
             """)
 
+        if "place" not in columns:
+            connection.execute("""
+                ALTER TABLE expenses
+                ADD COLUMN place TEXT
+            """)
+
         # Index for user-specific queries
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_expenses_user_id

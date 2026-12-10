@@ -217,7 +217,13 @@
 
                     <h3>Monthly Spending</h3>
 
-                    <canvas id="monthlyChart"></canvas>
+                    {% if monthly_reports %}
+                        <div class="chart-container">
+                            <canvas id="monthlyChart"></canvas>
+                        </div>
+                    {% else %}
+                        <p class="chart-empty">No monthly spending data available.</p>
+                    {% endif %}
 
                 </div>
 
@@ -228,7 +234,13 @@
 
                     <h3>Category-wise Spending</h3>
 
-                    <canvas id="categoryChart"></canvas>
+                    {% if category_reports %}
+                        <div class="chart-container category-chart-container">
+                            <canvas id="categoryChart"></canvas>
+                        </div>
+                    {% else %}
+                        <p class="chart-empty">No category spending data available.</p>
+                    {% endif %}
 
                 </div>
 
@@ -257,7 +269,7 @@
 
         const categoryLabels = {{ category_labels | tojson }};
 
-        const categoryTotals = JSON.parse('{{ category_totals | tojson | safe }}');
+        const categoryTotals = {{ category_totals | tojson }};
 
 
 
@@ -297,11 +309,37 @@
 
                     maintainAspectRatio: true,
 
+                    animation: {
+
+                        duration: 600
+
+                    },
+
                     plugins: {
 
                         legend: {
 
                             display: false
+
+                        },
+
+                        tooltip: {
+
+                            callbacks: {
+
+                                label: function(context) {
+
+                                    return "₹" + context.parsed.y.toLocaleString(
+                                        "en-IN",
+                                        {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2
+                                        }
+                                    );
+
+                                }
+
+                            }
 
                         }
 
@@ -319,6 +357,16 @@
 
                                 text: "Amount (₹)"
 
+                            },
+
+                            ticks: {
+
+                                callback: function(value) {
+
+                                    return "₹" + Number(value).toLocaleString("en-IN");
+
+                                }
+
                             }
 
                         },
@@ -330,6 +378,16 @@
                                 display: true,
 
                                 text: "Month"
+
+                            },
+
+                            ticks: {
+
+                                autoSkip: false,
+
+                                maxRotation: 45,
+
+                                minRotation: 0
 
                             }
 
@@ -410,8 +468,13 @@
                                 label: function(context) {
 
                                     return context.label + ": ₹" +
-
-                                        context.parsed.toFixed(2);
+                                        context.parsed.toLocaleString(
+                                            "en-IN",
+                                            {
+                                                minimumFractionDigits: 2,
+                                                maximumFractionDigits: 2
+                                            }
+                                        );
 
                                 }
 
